@@ -7,8 +7,7 @@ A base gerada também fica sob ODbL: mantenha o crédito e deixe o arquivo públ
 Uso:
   python3 build_products.py                 # baixa (mais de 1 GB) e gera dist/ para publicar
   python3 build_products.py arquivo.csv.gz  # usa um arquivo já baixado
-  python3 build_products.py --embed [arq]   # em vez disso, embute no app (assets/products)
-  python3 build_products.py --embed --empty # volta ao catálogo embutido vazio
+  python3 build_products.py --embed         # põe dentro do app o catálogo já publicado (2 MB)
 """
 import csv
 import datetime
@@ -25,7 +24,8 @@ import urllib.request
 
 URL = "https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz"
 HERE = os.path.dirname(os.path.abspath(__file__))
-EMBED = os.path.join(os.path.dirname(HERE), "assets/products/products_br.db")
+EMBED = os.path.join(os.path.dirname(HERE), "assets/products")
+PUBLISHED = "https://github.com/finandolopes/saude-digestiva-catalogo/releases/download/catalogo/"
 DIST = os.path.join(HERE, "dist")
 # Menos que isso indica arquivo de origem quebrado: melhor manter o catálogo anterior no ar.
 MIN_PRODUCTS = int(os.environ.get("MIN_PRODUCTS", "1000"))
@@ -102,24 +102,37 @@ def publish(source):
     print(json.dumps(info, indent=2))
 
 
+def fetch(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT})) as r:
+        return r.read()
+
+
+def embed():
+    text = fetch(PUBLISHED + "products_br.json")
+    info = json.loads(text)
+    gz = fetch(PUBLISHED + info["file"])
+    if hashlib.sha256(gz).hexdigest() != info["sha256"]:
+        sys.exit("O arquivo baixado não confere. Tente de novo.")
+    os.makedirs(EMBED, exist_ok=True)
+    with open(os.path.join(EMBED, "products_br.db"), "wb") as f:
+        f.write(gzip.decompress(gz))
+    with open(os.path.join(EMBED, "products_br.json"), "wb") as f:
+        f.write(text)
+    print(f"Catálogo de {info['date']} com {info['count']} produtos em {EMBED}")
+
+
 def main():
     args = sys.argv[1:]
-    embed = "--embed" in args
-    files = [a for a in args if not a.startswith("--")]
-    finish = (lambda s: build(s, EMBED)) if embed else publish
-    if "--empty" in args:
-        if not embed:
-            sys.exit("--empty só funciona com --embed")
-        finish([])
-        return
-    if files:
-        raw = open(files[0], "rb")
+    if args == ["--embed"]:
+        return embed()
+    if args:
+        raw = open(args[0], "rb")
     else:
         print("Baixando o Open Food Facts; pode demorar bastante…")
         raw = urllib.request.urlopen(urllib.request.Request(URL, headers={"User-Agent": AGENT}))
     with raw:
-        data = raw if files and not files[0].endswith(".gz") else gzip.GzipFile(fileobj=raw)
-        finish(rows(io.TextIOWrapper(data, encoding="utf-8", errors="replace", newline="")))
+        data = raw if args and not args[0].endswith(".gz") else gzip.GzipFile(fileobj=raw)
+        publish(rows(io.TextIOWrapper(data, encoding="utf-8", errors="replace", newline="")))
 
 
 if __name__ == "__main__":
