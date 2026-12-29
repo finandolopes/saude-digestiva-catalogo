@@ -1,0 +1,39 @@
+name: Atualizar catálogo
+
+on:
+  workflow_dispatch: # botão "Run workflow"
+  schedule:
+    - cron: "17 5 3 * *" # todo dia 3 do mês
+
+permissions:
+  contents: write # publica os arquivos na release "catalogo"
+
+concurrency: catalogo
+
+jobs:
+  gerar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar o Open Food Facts
+        run: |
+          curl -fL --retry 5 --retry-all-errors -A "SaudeDigestiva-catalogo/1.0" \
+            -o "$RUNNER_TEMP/off.csv.gz" \
+            https://static.openfoodfacts.org/data/en.openfoodfacts.org.products.csv.gz
+      - name: Gerar o catálogo do Brasil
+        run: python3 build_products.py "$RUNNER_TEMP/off.csv.gz"
+      - name: Publicar
+        run: |
+          gh release view catalogo >/dev/null 2>&1 || gh release create catalogo \
+            --title "Catálogo de produtos" \
+            --notes "Dados do Open Food Facts (https://world.openfoodfacts.org), sob a licença ODbL 1.0."
+          # Primeiro o arquivo, depois o .json que aponta para ele.
+          gh release upload catalogo dist/*.db.gz --clobber
+          gh release upload catalogo dist/products_br.json --clobber
+          # Guarda só os dois catálogos mais novos.
+          gh release view catalogo --json assets --jq '.assets[].name | select(endswith(".db.gz"))' \
+            | sort -r | tail -n +3 | while read -r f; do gh release delete-asset catalogo "$f" --yes; done
